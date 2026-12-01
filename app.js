@@ -432,16 +432,16 @@ function renderEconomics(p, est, calc) {
     dBar.innerHTML = '';
     dLeg.innerHTML = `<span style="color:var(--fg-3)">Добавьте ставки OUT, чтобы увидеть распределение бюджета</span>`;
   } else {
-    dBar.innerHTML = nonZero.map((s) => {
+    const shades = [0.50, 0.34, 0.22, 0.14, 0.10, 0.07];
+    dBar.innerHTML = nonZero.map((s, idx) => {
       const share = (s.out / calc.outBase) * 100;
-      const col = SECTION_COLORS[s.code] || '#64748b';
-      return `<div class="dist-seg" style="width:${share.toFixed(2)}%;background:${col}" title="${s.code}. ${esc(s.title)}: ${rub(s.out)} (${pct(share)})"></div>`;
+      const op = shades[idx % shades.length];
+      return `<div class="dist-seg" style="width:${share.toFixed(2)}%;opacity:${op}" title="${s.code}. ${esc(s.title)}: ${rub(s.out)} (${pct(share)})"></div>`;
     }).join('');
     dLeg.innerHTML = nonZero.map((s) => {
       const share = (s.out / calc.outBase) * 100;
-      const col = SECTION_COLORS[s.code] || '#64748b';
-      return `<span class="dist-leg-item"><i class="dist-swatch" style="background:${col}"></i><span>${s.code}. ${esc(s.title)}</span><strong class="mono-val">${pct(share)}</strong></span>`;
-    }).join('');
+      return `<span class="dist-leg-item"><span>${s.code}. ${esc(s.title)}</span><strong class="mono-val">${pct(share)}</strong></span>`;
+    }).join('<span class="dist-sep">·</span>');
   }
 }
 
