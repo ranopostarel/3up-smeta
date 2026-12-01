@@ -69,10 +69,29 @@ const state = {
   statusFilter: 'all',
   projectSearch: '',
   rcSearch: '',
-  layers: { out: true, inPlan: true, inFact: false, payment: false },
-  hideEmpty: false,
+  tableMode: 'out', // 'out' | 'inPlan' | 'both' | 'inFact' | 'payment'
+  showEmpty: false,
+  showOvertime: false,
   showFormulas: false,
 };
+
+function getActiveLayers() {
+  return {
+    out: state.tableMode === 'out' || state.tableMode === 'both',
+    inPlan: state.tableMode === 'inPlan' || state.tableMode === 'both',
+    inFact: state.tableMode === 'inFact',
+    payment: state.tableMode === 'payment',
+  };
+}
+
+function setTableMode(mode) {
+  state.tableMode = mode;
+  document.querySelectorAll('.layer-btn[data-mode]').forEach((b) => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+}
 
 function loadStore() {
   try {
@@ -105,6 +124,11 @@ function saveRateCard() {
 
 // ==================== SUP MATH ENGINE ====================
 function num(v) {
+  if (typeof v === 'string') {
+    const cleaned = v.replace(/[\s\u00A0\u202F]+/g, '').replace(',', '.');
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : 0;
+  }
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 }
@@ -195,7 +219,7 @@ export function calcEstimate(est) {
 
 // ==================== FORMATTERS ====================
 const fmtInt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-function rub(v) { return `${fmtInt.format(Math.round(v || 0))} ₽`; }
+function rub(v) { return `${fmtInt.format(Math.round(v || 0))}\u00A0₽`; }
 function pct(v) { return `${(v || 0).toFixed(1).replace('.', ',')}%`; }
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -253,27 +277,45 @@ function renderSidebar() {
     const mc = calc ? marginClass(calc.marginPct, calc.targetPct) : 'ok';
     const active = p.id === state.activeProjectId ? 'active' : '';
     return `
-      <button type="button" class="proj-item ${active}" data-proj-id="${p.id}">
+      <div class="proj-item ${active}" data-proj-id="${p.id}" role="button" tabindex="0">
         <div class="proj-item-top">
           <span class="proj-item-name">${esc(p.name)}</span>
+          <button type="button" class="proj-del-btn" data-del-proj="${p.id}" title="Удалить проект" aria-label="Удалить проект">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
         </div>
         <div class="proj-item-client">${esc(p.client)} · ${esc(p.type)}</div>
         <div class="proj-item-nums">
           <span>${calc ? rub(calc.outNet) : '—'}</span>
           <span class="margin-dot ${mc}">${calc ? pct(calc.marginPct) : '—'}</span>
         </div>
-      </button>
+      </div>
     `;
   }).join('');
 
-  list.querySelectorAll('[data-proj-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  list.querySelectorAll('[data-proj-id]').forEach((card) => {
+    const selectProject = () => {
       state.view = 'projects';
-      state.activeProjectId = btn.dataset.projId;
+      state.activeProjectId = card.dataset.projId;
       const p = getActiveProject();
       state.activeEstimateId = getPrimaryEstimate(p)?.id || null;
       document.getElementById('sidebar').classList.remove('open');
       renderAll();
+    };
+    card.addEventListener('click', selectProject);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectProject();
+      }
+    });
+  });
+
+  list.querySelectorAll('[data-del-proj]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const proj = state.projects.find((x) => x.id === btn.dataset.delProj);
+      if (proj) confirmDeleteProject(proj);
     });
   });
 }
@@ -337,10 +379,10 @@ function renderEconomics(p, est, calc) {
   if (p.clientCap > 0) {
     const diff = p.clientCap - calc.outNet;
     if (diff >= 0) {
-      capEl.textContent = `В потолке (${rub(p.clientCap)}): запас ${rub(diff)}`;
+      capEl.textContent = `Запас до потолка ${rub(diff)}`;
       capEl.className = 'stat-sub under-cap';
     } else {
-      capEl.textContent = `Выше потолка ${rub(p.clientCap)} на ${rub(-diff)}`;
+      capEl.textContent = `Выше потолка на ${rub(-diff)}`;
       capEl.className = 'stat-sub over-cap';
     }
   } else {
@@ -405,83 +447,110 @@ function renderEconomics(p, est, calc) {
 
 // ==================== RENDER: SPREADSHEET TABLE ====================
 function renderTable(est, calc) {
-  const L = state.layers;
+  const L = getActiveLayers();
   const s = est.settings;
   const taxMode = s.taxMode || 'grossup';
   const thead = document.getElementById('smeta-thead');
   const tbody = document.getElementById('smeta-tbody');
+  const footBar = document.getElementById('table-foot-bar');
 
-  // Build 2-row header
-  let r1 = `<tr><th class="sticky-col" rowspan="2">Позиция / Раздел</th>`;
-  let r2 = `<tr>`;
+  const hasAnyOvertime = est.sections.some((sec) =>
+    sec.rows.some((r) =>
+      num(r.out.otHours) > 0 || num(r.out.otRate) > 0 ||
+      num(r.inPlan.otHours) > 0 || num(r.inPlan.otRate) > 0 ||
+      num(r.inFact.otHours) > 0 || num(r.inFact.otRate) > 0
+    )
+  );
+  const showOT = state.showOvertime || hasAnyOvertime;
+  const otChk = document.getElementById('chk-overtime');
+  if (otChk) otChk.checked = showOT;
 
-  const layerCols = [
-    ['Кол', 'col-w-qty'],
-    ['Ед.', 'col-w-unit'],
-    ['Шт', 'col-w-mult'],
-    ['Ставка', 'col-w-rate'],
-    ['Ов.ч', 'col-w-ot'],
-    ['Ов.ст', 'col-w-otrate'],
-    ['Подытог', 'col-w-sub'],
-    ['%', 'col-w-tax'],
-    ['Итого', 'col-w-tot'],
-  ];
+  const layerCols = showOT
+    ? [
+        ['Кол', 'col-w-qty'],
+        ['Ед.', 'col-w-unit'],
+        ['Шт', 'col-w-mult'],
+        ['Ставка', 'col-w-rate'],
+        ['Ов.ч', 'col-w-ot'],
+        ['Ов.ст', 'col-w-otrate'],
+        ['Подытог', 'col-w-sub'],
+        ['%', 'col-w-tax'],
+        ['Итого', 'col-w-tot'],
+      ]
+    : [
+        ['Кол', 'col-w-qty'],
+        ['Ед.', 'col-w-unit'],
+        ['Шт', 'col-w-mult'],
+        ['Ставка', 'col-w-rate'],
+        ['Подытог', 'col-w-sub'],
+        ['%', 'col-w-tax'],
+        ['Итого', 'col-w-tot'],
+      ];
+  const colSpan = layerCols.length;
+  const isDual = L.out && L.inPlan;
 
-  if (L.out) {
-    r1 += `<th colspan="9" class="group-head group-out">OUT · Клиент</th>`;
+  // Build header: single clean row for single layer, 2-row grouped header for OUT + IN
+  if (isDual) {
+    let r1 = `<tr><th class="sticky-col" rowspan="2">Позиция / Раздел</th>`;
+    let r2 = `<tr>`;
+    r1 += `<th colspan="${colSpan}" class="group-head group-out">OUT · Клиент</th>`;
     r2 += layerCols.map(([t, c]) => `<th class="${c} th-out">${t}</th>`).join('');
+    r1 += `<th colspan="${colSpan}" class="group-head group-in layer-divider-left">IN план · Себестоимость</th>`;
+    r2 += layerCols.map(([t, c], i) => `<th class="${c} th-in${i === 0 ? ' layer-divider-left' : ''}">${t}</th>`).join('');
+    r1 += `</tr>`;
+    r2 += `</tr>`;
+    thead.innerHTML = r1 + r2;
+  } else {
+    let r1 = `<tr><th class="sticky-col">Позиция / Раздел</th>`;
+    if (L.out) r1 += layerCols.map(([t, c]) => `<th class="${c} th-out">${t}</th>`).join('');
+    if (L.inPlan) r1 += layerCols.map(([t, c]) => `<th class="${c} th-in">${t}</th>`).join('');
+    if (L.inFact) r1 += layerCols.map(([t, c]) => `<th class="${c} th-fact">${t}</th>`).join('');
+    if (L.payment) r1 += `<th class="th-pay" style="text-align:left">Статус</th><th class="th-pay col-w-sub">Оплачено</th><th class="th-pay" style="text-align:left">Подрядчик</th>`;
+    r1 += `</tr>`;
+    thead.innerHTML = r1;
   }
-  if (L.inPlan) {
-    r1 += `<th colspan="9" class="group-head group-in">IN план · Себестоимость</th>`;
-    r2 += layerCols.map(([t, c]) => `<th class="${c} th-in">${t}</th>`).join('');
-  }
-  if (L.inFact) {
-    r1 += `<th colspan="9" class="group-head group-fact">IN факт</th>`;
-    r2 += layerCols.map(([t, c]) => `<th class="${c} th-fact">${t}</th>`).join('');
-  }
-  if (L.payment) {
-    r1 += `<th colspan="3" class="group-head group-pay">Оплаты</th>`;
-    r2 += `<th class="th-pay">Статус</th><th class="th-pay col-w-sub">Оплачено</th><th class="th-pay">Подрядчик</th>`;
-  }
-  r1 += `</tr>`;
-  r2 += `</tr>`;
-  thead.innerHTML = r1 + r2;
+
+  const zCls = (v) => (num(v) === 0 ? ' is-zero' : '');
 
   // Helper to render layer cells
-  const renderLayerCells = (rowId, secId, layerKey, layerObj, tdClass) => {
+  const renderLayerCells = (rowId, secId, layerKey, layerObj, tdClass, withLeftDivider = false) => {
     const c = calcLayer(layerObj, taxMode);
     const unitOpts = UNITS.map((u) => `<option value="${u}" ${layerObj.unit === u ? 'selected' : ''}>${u}</option>`).join('');
     const fHint = state.showFormulas && c.subtotal > 0
       ? `<span class="formula-hint">${taxMode === 'grossup' ? `÷(1−${layerObj.tax}%)` : `+${layerObj.tax}%`}</span>`
       : '';
+    const divCls = withLeftDivider ? ' layer-divider-left' : '';
+    const otHtml = showOT
+      ? `<td class="${tdClass}"><input class="cell-input${zCls(layerObj.otHours)}" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="otHours" value="${layerObj.otHours}"></td>
+         <td class="${tdClass}"><input class="cell-input${zCls(layerObj.otRate)}" type="text" inputmode="numeric" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="otRate" value="${layerObj.otRate ? fmtInt.format(layerObj.otRate) : '0'}"></td>`
+      : '';
     return `
-      <td class="${tdClass}"><input class="cell-input" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="qty" value="${layerObj.qty}"></td>
+      <td class="${tdClass}${divCls}"><input class="cell-input${zCls(layerObj.qty)}" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="qty" value="${layerObj.qty}"></td>
       <td class="${tdClass}"><select class="cell-select" data-edit="str" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="unit">${unitOpts}</select></td>
-      <td class="${tdClass}"><input class="cell-input" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="mult" value="${layerObj.mult}"></td>
-      <td class="${tdClass}"><input class="cell-input" type="number" step="1000" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="rate" value="${layerObj.rate}"></td>
-      <td class="${tdClass}"><input class="cell-input" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="otHours" value="${layerObj.otHours}"></td>
-      <td class="${tdClass}"><input class="cell-input" type="number" step="500" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="otRate" value="${layerObj.otRate}"></td>
-      <td class="${tdClass} calc-cell">${c.subtotal ? fmtInt.format(c.subtotal) : '0'}</td>
-      <td class="${tdClass}"><input class="cell-input" type="number" step="1" min="0" max="90" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="tax" value="${layerObj.tax}"></td>
-      <td class="${tdClass} calc-cell total-cell">${c.total ? fmtInt.format(c.total) : '0'}${fHint}</td>
+      <td class="${tdClass}"><input class="cell-input${zCls(layerObj.mult)}" type="number" step="any" min="0" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="mult" value="${layerObj.mult}"></td>
+      <td class="${tdClass}"><input class="cell-input${zCls(layerObj.rate)}" type="text" inputmode="numeric" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="rate" value="${layerObj.rate ? fmtInt.format(layerObj.rate) : '0'}"></td>
+      ${otHtml}
+      <td class="${tdClass} calc-cell${zCls(c.subtotal)}">${c.subtotal ? fmtInt.format(c.subtotal) : '0'}</td>
+      <td class="${tdClass}"><input class="cell-input${zCls(layerObj.tax)}" type="number" step="1" min="0" max="90" data-edit="num" data-sec="${secId}" data-row="${rowId}" data-layer="${layerKey}" data-field="tax" value="${layerObj.tax}"></td>
+      <td class="${tdClass} calc-cell total-cell${zCls(c.total)}">${c.total ? fmtInt.format(c.total) : '0'}${fHint}</td>
     `;
   };
+
+  // If the entire estimate has zero rows at all, show all sections so the user can add items immediately
+  const hasAnyRows = est.sections.some((sec) => sec.rows.length > 0);
+  const hideEmptySections = !state.showEmpty && hasAnyRows;
+  let hiddenSecCount = 0;
 
   let html = '';
   est.sections.forEach((sec, sIdx) => {
     const st = calc.sectionTotals[sIdx];
-    const visibleRows = state.hideEmpty
-      ? sec.rows.filter((r) => {
-          const co = calcLayer(r.out, taxMode).total;
-          const ci = calcLayer(r.inPlan, taxMode).total;
-          const cf = calcLayer(r.inFact, taxMode).total;
-          return co > 0 || ci > 0 || cf > 0;
-        })
-      : sec.rows;
+    const secHasRows = sec.rows.length > 0;
+    if (hideEmptySections && !secHasRows) {
+      hiddenSecCount += 1;
+      return;
+    }
 
-    if (state.hideEmpty && visibleRows.length === 0) return;
-
-    html += `<tr class="sec-row" data-sec-id="${sec.id}">`;
+    html += `<tr class="sec-row${secHasRows ? '' : ' sec-empty'}" data-sec-id="${sec.id}">`;
     html += `
       <td class="sticky-col">
         <div class="sec-head-inner">
@@ -489,19 +558,19 @@ function renderTable(est, calc) {
           <span class="sec-code">${esc(sec.code)}</span>
           <span class="sec-title-text">${esc(sec.title)}</span>
           <span class="sec-row-actions">
-            <button type="button" class="btn-link" data-add-row="${sec.id}">+ Строка</button>
+            <button type="button" class="sec-add-row" data-add-row="${sec.id}">+ Строка</button>
           </span>
         </div>
       </td>
     `;
-    if (L.out) html += `<td colspan="9" class="sec-subtotal td-out">${rub(st.out)}</td>`;
-    if (L.inPlan) html += `<td colspan="9" class="sec-subtotal td-in">${rub(st.inPlan)}</td>`;
-    if (L.inFact) html += `<td colspan="9" class="sec-subtotal td-fact">${rub(st.inFact)}</td>`;
-    if (L.payment) html += `<td colspan="3" class="sec-subtotal td-pay">${rub(st.paid)}</td>`;
+    if (L.out) html += `<td colspan="${colSpan}" class="sec-subtotal td-out${zCls(st.out)}">${rub(st.out)}</td>`;
+    if (L.inPlan) html += `<td colspan="${colSpan}" class="sec-subtotal td-in${isDual ? ' layer-divider-left' : ''}${zCls(st.inPlan)}">${rub(st.inPlan)}</td>`;
+    if (L.inFact) html += `<td colspan="${colSpan}" class="sec-subtotal td-fact${zCls(st.inFact)}">${rub(st.inFact)}</td>`;
+    if (L.payment) html += `<td colspan="3" class="sec-subtotal td-pay${zCls(st.paid)}">${rub(st.paid)}</td>`;
     html += `</tr>`;
 
     if (!sec.collapsed) {
-      for (const row of visibleRows) {
+      for (const row of sec.rows) {
         html += `<tr class="data-row" data-row-id="${row.id}">`;
         html += `
           <td class="sticky-col">
@@ -518,15 +587,15 @@ function renderTable(est, calc) {
             </div>
           </td>
         `;
-        if (L.out) html += renderLayerCells(row.id, sec.id, 'out', row.out, 'td-out');
-        if (L.inPlan) html += renderLayerCells(row.id, sec.id, 'inPlan', row.inPlan, 'td-in');
-        if (L.inFact) html += renderLayerCells(row.id, sec.id, 'inFact', row.inFact, 'td-fact');
+        if (L.out) html += renderLayerCells(row.id, sec.id, 'out', row.out, 'td-out', false);
+        if (L.inPlan) html += renderLayerCells(row.id, sec.id, 'inPlan', row.inPlan, 'td-in', isDual);
+        if (L.inFact) html += renderLayerCells(row.id, sec.id, 'inFact', row.inFact, 'td-fact', false);
         if (L.payment) {
           const pay = row.payment || { status: 'planned', paidAmount: 0, contractor: '' };
           const payOpts = PAYMENT_STATUSES.map((ps) => `<option value="${ps.id}" ${pay.status === ps.id ? 'selected' : ''}>${ps.label}</option>`).join('');
           html += `
             <td class="td-pay"><select class="cell-select" data-pay-field="status" data-sec="${sec.id}" data-row="${row.id}">${payOpts}</select></td>
-            <td class="td-pay"><input class="cell-input" type="number" step="1000" min="0" data-pay-field="paidAmount" data-sec="${sec.id}" data-row="${row.id}" value="${pay.paidAmount || 0}"></td>
+            <td class="td-pay"><input class="cell-input${zCls(pay.paidAmount)}" type="text" inputmode="numeric" data-pay-field="paidAmount" data-sec="${sec.id}" data-row="${row.id}" value="${pay.paidAmount ? fmtInt.format(pay.paidAmount) : '0'}"></td>
             <td class="td-pay"><input class="cell-input cell-text-input" type="text" data-pay-field="contractor" data-sec="${sec.id}" data-row="${row.id}" value="${esc(pay.contractor || '')}" placeholder="Подрядчик"></td>
           `;
         }
@@ -536,6 +605,40 @@ function renderTable(est, calc) {
   });
 
   tbody.innerHTML = html;
+
+  if (hiddenSecCount > 0) {
+    footBar.hidden = false;
+    footBar.innerHTML = `
+      <span>Скрыто пустых разделов: ${hiddenSecCount}</span>
+      <button type="button" class="btn-link" id="btn-foot-show-empty">Показать все разделы (A–K)</button>
+    `;
+    footBar.querySelector('#btn-foot-show-empty').onclick = () => {
+      state.showEmpty = true;
+      const chk = document.getElementById('chk-show-empty');
+      if (chk) chk.checked = true;
+      renderWorkspace();
+    };
+  } else if (state.showEmpty && hasAnyRows) {
+    const emptyCount = est.sections.filter((sec) => sec.rows.length === 0).length;
+    if (emptyCount > 0) {
+      footBar.hidden = false;
+      footBar.innerHTML = `
+        <span>Показаны все разделы, включая пустые (${emptyCount})</span>
+        <button type="button" class="btn-link" id="btn-foot-hide-empty">Скрыть пустые</button>
+      `;
+      footBar.querySelector('#btn-foot-hide-empty').onclick = () => {
+        state.showEmpty = false;
+        const chk = document.getElementById('chk-show-empty');
+        if (chk) chk.checked = false;
+        renderWorkspace();
+      };
+    } else {
+      footBar.hidden = true;
+    }
+  } else {
+    footBar.hidden = true;
+  }
+
   bindTableEvents(est);
 }
 
@@ -556,8 +659,6 @@ function bindTableEvents(est) {
       sec.collapsed = false;
       const r = makeRow('Новая позиция', { qty: 1, unit: 'проект', rate: 0, tax: 9 }, { qty: 1, unit: 'проект', rate: 0, tax: 9 });
       sec.rows.push(r);
-      state.hideEmpty = false;
-      document.getElementById('chk-hide-empty').checked = false;
       saveProjects();
       renderWorkspace();
       const inp = tbody.querySelector(`[data-row-name="${r.id}"]`);
@@ -748,6 +849,74 @@ function closeModal() {
   document.getElementById('modal-root').hidden = true;
 }
 
+function closePopovers() {
+  document.querySelectorAll('.popover-menu').forEach((m) => { m.hidden = true; });
+  document.querySelectorAll('[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+
+function openConfirmModal({ title, message, confirmLabel = 'Удалить', danger = true, onConfirm }) {
+  openModal(title, `
+    <p style="margin:0;color:var(--fg-2);line-height:1.5">${esc(message)}</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="m-c-cancel">Отмена</button>
+      <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="m-c-ok">${esc(confirmLabel)}</button>
+    </div>
+  `, (body) => {
+    body.querySelector('#m-c-cancel').onclick = closeModal;
+    body.querySelector('#m-c-ok').onclick = () => {
+      closeModal();
+      if (onConfirm) onConfirm();
+    };
+  });
+}
+
+function openInputModal({ title, label, placeholder = '', defaultValue = '', submitLabel = 'Сохранить', onSubmit }) {
+  openModal(title, `
+    <form id="m-inp-form">
+      <div class="field">
+        <label>${esc(label)}</label>
+        <input name="val" required value="${esc(defaultValue)}" placeholder="${esc(placeholder)}">
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="m-i-cancel">Отмена</button>
+        <button type="submit" class="btn btn-primary">${esc(submitLabel)}</button>
+      </div>
+    </form>
+  `, (body) => {
+    body.querySelector('#m-i-cancel').onclick = closeModal;
+    const inp = body.querySelector('input[name="val"]');
+    inp.focus();
+    inp.select();
+    body.querySelector('#m-inp-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const v = inp.value.trim();
+      if (!v) return;
+      closeModal();
+      if (onSubmit) onSubmit(v);
+    });
+  });
+}
+
+function confirmDeleteProject(p) {
+  if (!p) return;
+  openConfirmModal({
+    title: 'Удалить проект',
+    message: `Проект «${p.name}» и все его сметы (${p.estimates.length}) будут удалены без возможности восстановления.`,
+    confirmLabel: 'Удалить проект',
+    danger: true,
+    onConfirm: () => {
+      state.projects = state.projects.filter((x) => x.id !== p.id);
+      if (state.activeProjectId === p.id) {
+        state.activeProjectId = state.projects[0]?.id || null;
+        state.activeEstimateId = state.projects[0]?.estimates[0]?.id || null;
+      }
+      saveProjects();
+      renderAll();
+      toast('Проект удалён');
+    },
+  });
+}
+
 // ==================== MODALS: PROJECT / ESTIMATE / BULK / EXPORT ====================
 function showProjectModal(editProj = null) {
   const isEdit = !!editProj;
@@ -812,14 +981,7 @@ function showProjectModal(editProj = null) {
   `, (body) => {
     body.querySelector('#m-cancel').onclick = closeModal;
     body.querySelector('#m-del-proj')?.addEventListener('click', () => {
-      if (!confirm(`Удалить проект «${p.name}» со всеми сметами?`)) return;
-      state.projects = state.projects.filter((x) => x.id !== p.id);
-      state.activeProjectId = state.projects[0]?.id || null;
-      state.activeEstimateId = state.projects[0]?.estimates[0]?.id || null;
-      saveProjects();
-      closeModal();
-      renderAll();
-      toast('Проект удалён');
+      confirmDeleteProject(p);
     });
     body.querySelector('#m-proj-form').addEventListener('submit', (ev) => {
       ev.preventDefault();
@@ -1075,8 +1237,7 @@ function showSyncLayersModal() {
       for (const sec of est.sections) {
         for (const r of sec.rows) r.inFact = structuredClone(r.inPlan);
       }
-      state.layers.inFact = true;
-      document.querySelector('[data-layer="inFact"]').classList.add('active');
+      setTableMode('inFact');
       saveProjects(); closeModal(); renderWorkspace();
       toast('IN факт заполнен из IN плана');
     };
@@ -1475,11 +1636,43 @@ function initAppEvents() {
   });
   document.getElementById('btn-backup').addEventListener('click', showBackupModal);
 
+  // Popover toggles
+  const bindPopover = (btnId, popId) => {
+    const btn = document.getElementById(btnId);
+    const pop = document.getElementById(popId);
+    if (!btn || !pop) return;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = pop.hidden;
+      closePopovers();
+      pop.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+    pop.addEventListener('click', (e) => {
+      if (e.target.closest('.pop-item')) closePopovers();
+      else e.stopPropagation();
+    });
+  };
+  bindPopover('btn-proj-menu', 'proj-menu-pop');
+  bindPopover('btn-est-menu', 'est-menu-pop');
+  bindPopover('btn-tools-menu', 'tools-menu-pop');
+  document.addEventListener('click', closePopovers);
+
   // Project & Estimate Actions
   document.getElementById('btn-new-project').addEventListener('click', () => showProjectModal(null));
   document.getElementById('btn-empty-new-project').addEventListener('click', () => showProjectModal(null));
+  document.getElementById('btn-restore-demos').addEventListener('click', () => {
+    state.projects = createDemoProjects();
+    state.activeProjectId = state.projects[0]?.id || null;
+    state.activeEstimateId = state.projects[0]?.estimates[0]?.id || null;
+    saveProjects();
+    renderAll();
+    toast('Шаблоны загружены');
+  });
   document.getElementById('btn-edit-project').addEventListener('click', () => showProjectModal(getActiveProject()));
+  document.getElementById('btn-del-project').addEventListener('click', () => confirmDeleteProject(getActiveProject()));
   document.getElementById('btn-new-estimate').addEventListener('click', () => showNewEstimateModal('main'));
+  document.getElementById('btn-quick-new-est').addEventListener('click', () => showNewEstimateModal('main'));
   document.getElementById('btn-new-addcost').addEventListener('click', () => showNewEstimateModal('addcost'));
   document.getElementById('btn-export-menu').addEventListener('click', showExportModal);
 
@@ -1501,22 +1694,28 @@ function initAppEvents() {
   document.getElementById('btn-snapshot').addEventListener('click', () => {
     const est = getActiveEstimate();
     if (!est) return;
-    const label = prompt('Название снимка в истории бюджета:', `Снимок от ${new Date().toLocaleDateString('ru-RU')}`);
-    if (!label) return;
-    const calc = calcEstimate(est);
-    if (!est.snapshots) est.snapshots = [];
-    est.snapshots.unshift({
-      id: uid('snap'),
-      label: label.trim(),
-      createdAt: new Date().toISOString(),
-      outBeforeVat: calc.outNet,
-      outWithVat: calc.outGross,
-      inTotal: calc.inTotal,
-      marginPct: calc.marginPct,
+    openInputModal({
+      title: 'Сохранить снимок бюджета',
+      label: 'Название снимка',
+      defaultValue: `Снимок от ${new Date().toLocaleDateString('ru-RU')}`,
+      submitLabel: 'Сохранить',
+      onSubmit: (label) => {
+        const calc = calcEstimate(est);
+        if (!est.snapshots) est.snapshots = [];
+        est.snapshots.unshift({
+          id: uid('snap'),
+          label,
+          createdAt: new Date().toISOString(),
+          outBeforeVat: calc.outNet,
+          outWithVat: calc.outGross,
+          inTotal: calc.inTotal,
+          marginPct: calc.marginPct,
+        });
+        saveProjects();
+        renderWorkspace();
+        toast('Снимок бюджета сохранён');
+      },
     });
-    saveProjects();
-    renderWorkspace();
-    toast('Снимок бюджета сохранён');
   });
 
   document.getElementById('btn-history').addEventListener('click', showHistoryModal);
@@ -1524,12 +1723,18 @@ function initAppEvents() {
   document.getElementById('btn-rename-estimate').addEventListener('click', () => {
     const est = getActiveEstimate();
     if (!est) return;
-    const next = prompt('Новое название сметы:', est.name);
-    if (next && next.trim()) {
-      est.name = next.trim();
-      saveProjects();
-      renderWorkspace();
-    }
+    openInputModal({
+      title: 'Переименовать версию',
+      label: 'Новое название сметы',
+      defaultValue: est.name,
+      submitLabel: 'Сохранить',
+      onSubmit: (next) => {
+        est.name = next;
+        saveProjects();
+        renderWorkspace();
+        toast('Название обновлено');
+      },
+    });
   });
 
   document.getElementById('btn-make-primary').addEventListener('click', () => {
@@ -1544,29 +1749,36 @@ function initAppEvents() {
   document.getElementById('btn-del-estimate').addEventListener('click', () => {
     const p = getActiveProject(), est = getActiveEstimate();
     if (!p || !est || p.estimates.length <= 1) return;
-    if (!confirm(`Удалить смету «${est.name}»?`)) return;
-    p.estimates = p.estimates.filter((e) => e.id !== est.id);
-    if (!p.estimates.some((e) => e.isPrimary)) p.estimates[0].isPrimary = true;
-    state.activeEstimateId = p.estimates[0].id;
-    saveProjects();
-    renderWorkspace();
-    toast('Смета удалена');
+    openConfirmModal({
+      title: 'Удалить версию сметы',
+      message: `Версия «${est.name}» будет удалена из проекта.`,
+      confirmLabel: 'Удалить версию',
+      danger: true,
+      onConfirm: () => {
+        p.estimates = p.estimates.filter((e) => e.id !== est.id);
+        if (!p.estimates.some((e) => e.isPrimary)) p.estimates[0].isPrimary = true;
+        state.activeEstimateId = p.estimates[0].id;
+        saveProjects();
+        renderWorkspace();
+        toast('Версия удалена');
+      },
+    });
   });
 
-  // Layer toggles
-  document.querySelectorAll('.layer-btn').forEach((b) => {
+  // Table view mode switcher
+  document.querySelectorAll('.layer-btn[data-mode]').forEach((b) => {
     b.addEventListener('click', () => {
-      const k = b.dataset.layer;
-      const activeCount = Object.values(state.layers).filter(Boolean).length;
-      if (state.layers[k] && activeCount === 1) return;
-      state.layers[k] = !state.layers[k];
-      b.classList.toggle('active', state.layers[k]);
+      setTableMode(b.dataset.mode);
       renderWorkspace();
     });
   });
 
-  document.getElementById('chk-hide-empty').addEventListener('change', (e) => {
-    state.hideEmpty = e.target.checked;
+  document.getElementById('chk-show-empty').addEventListener('change', (e) => {
+    state.showEmpty = e.target.checked;
+    renderWorkspace();
+  });
+  document.getElementById('chk-overtime').addEventListener('change', (e) => {
+    state.showOvertime = e.target.checked;
     renderWorkspace();
   });
   document.getElementById('chk-formulas').addEventListener('change', (e) => {
@@ -1581,13 +1793,19 @@ function initAppEvents() {
   document.getElementById('btn-add-section').addEventListener('click', () => {
     const est = getActiveEstimate();
     if (!est) return;
-    const title = prompt('Название нового раздела (например: Плёнка или Лицензии):');
-    if (!title || !title.trim()) return;
-    const nextCode = String.fromCharCode(65 + Math.min(25, est.sections.length));
-    est.sections.push({ id: uid('sec'), code: nextCode, title: title.trim(), collapsed: false, rows: [makeRow('Новая позиция')] });
-    saveProjects();
-    renderWorkspace();
-    toast(`Раздел ${nextCode} добавлен`);
+    openInputModal({
+      title: 'Новый раздел сметы',
+      label: 'Название раздела',
+      placeholder: 'Например: Лицензии или Графика',
+      submitLabel: 'Добавить',
+      onSubmit: (title) => {
+        const nextCode = String.fromCharCode(65 + Math.min(25, est.sections.length));
+        est.sections.push({ id: uid('sec'), code: nextCode, title, collapsed: false, rows: [makeRow('Новая позиция')] });
+        saveProjects();
+        renderWorkspace();
+        toast(`Раздел ${nextCode} добавлен`);
+      },
+    });
   });
 
   // Summary settings inputs
@@ -1625,7 +1843,7 @@ function initAppEvents() {
     if (e.target.id === 'modal-root') closeModal();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeModal();
+    if (e.key === 'Escape') { closeModal(); closePopovers(); }
   });
 }
 

@@ -38,17 +38,17 @@ export const DEFAULT_SECTIONS = [
 ];
 
 export const SECTION_COLORS = {
-  A: '#0050ff',
-  B: '#3b82f6',
-  C: '#0f766e',
-  D: '#1d4ed8',
-  E: '#475569',
-  F: '#b45309',
-  G: '#64748b',
+  A: '#3b82f6',
+  B: '#60a5fa',
+  C: '#10b981',
+  D: '#6366f1',
+  E: '#64748b',
+  F: '#d97706',
+  G: '#8b5cf6',
   H: '#94a3b8',
-  I: '#52525b',
-  J: '#71717a',
-  K: '#525866',
+  I: '#71717a',
+  J: '#a1a1aa',
+  K: '#334155',
 };
 
 export function uid(prefix = 'id') {

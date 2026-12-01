@@ -143,9 +143,12 @@
     <!-- VIEW: ESTIMATE WORKSPACE -->
     <section id="view-projects" class="workspace">
       <div id="empty-workspace" class="empty-state" hidden>
-        <h2>Нет выбранного проекта</h2>
-        <p>Создайте первый проект и выберите шаблон сметы — Full AI, гибрид или съёмку.</p>
-        <button type="button" class="btn btn-primary" id="btn-empty-new-project">Создать проект</button>
+        <h2>Нет проектов</h2>
+        <p>Создайте новый проект с нуля или загрузите стартовые шаблоны.</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary" id="btn-empty-new-project">Создать проект</button>
+          <button type="button" class="btn btn-ghost" id="btn-restore-demos">Загрузить шаблоны</button>
+        </div>
       </div>
 
       <div id="project-workspace">
@@ -165,91 +168,119 @@
           </div>
           <div class="proj-actions">
             <button type="button" class="btn btn-ghost" id="btn-edit-project">Паспорт</button>
-            <button type="button" class="btn btn-ghost" id="btn-new-addcost">+ Допкост</button>
-            <button type="button" class="btn btn-ghost" id="btn-new-estimate">+ Смета</button>
             <button type="button" class="btn btn-primary" id="btn-export-menu">Экспорт</button>
+            <div class="menu-anchor">
+              <button type="button" class="btn btn-ghost btn-icon-only" id="btn-proj-menu" aria-label="Действия с проектом" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+              </button>
+              <div class="popover-menu" id="proj-menu-pop" hidden>
+                <button type="button" class="pop-item" id="btn-new-estimate">+ Новая смета</button>
+                <button type="button" class="pop-item" id="btn-new-addcost">+ Допкост</button>
+                <div class="pop-sep"></div>
+                <button type="button" class="pop-item danger" id="btn-del-project">Удалить проект</button>
+              </div>
+            </div>
           </div>
         </header>
 
         <!-- Estimate Version Tabs -->
         <div class="est-tabs-bar">
-          <div class="est-tabs" id="estimate-tabs"></div>
+          <div class="est-tabs-wrap">
+            <div class="est-tabs" id="estimate-tabs"></div>
+            <button type="button" class="est-add-btn" id="btn-quick-new-est" title="Добавить версию сметы или допкост">+</button>
+          </div>
           <div class="est-tab-actions">
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-dup-estimate" title="Дублировать текущую версию">Дублировать</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-snapshot" title="Сохранить снимок бюджета в историю">Снимок</button>
             <button type="button" class="btn btn-xs btn-ghost" id="btn-history" title="История снимков">История <span id="snap-count" class="count-inline">0</span></button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-rename-estimate">Переименовать</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-make-primary">Сделать главной</button>
-            <button type="button" class="btn btn-xs btn-danger-ghost" id="btn-del-estimate">Удалить</button>
+            <div class="menu-anchor">
+              <button type="button" class="btn btn-xs btn-ghost" id="btn-est-menu" aria-expanded="false">Версия ▾</button>
+              <div class="popover-menu" id="est-menu-pop" hidden>
+                <button type="button" class="pop-item" id="btn-snapshot">Сохранить снимок</button>
+                <button type="button" class="pop-item" id="btn-dup-estimate">Дублировать версию</button>
+                <button type="button" class="pop-item" id="btn-rename-estimate">Переименовать</button>
+                <button type="button" class="pop-item" id="btn-make-primary">Сделать главной</button>
+                <div class="pop-sep"></div>
+                <button type="button" class="pop-item danger" id="btn-del-estimate">Удалить версию</button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Economics Strip (The Moment #1) -->
-        <section class="econ-strip" id="econ-strip">
-          <div class="stat-card">
-            <div class="stat-label">OUT до НДС</div>
-            <div class="stat-val" id="kpi-out-net">0 ₽</div>
-            <div class="stat-sub" id="kpi-cap-diff">Без потолка</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">OUT с НДС (<span id="kpi-vat-lbl">22%</span>)</div>
-            <div class="stat-val" id="kpi-out-gross">0 ₽</div>
-            <div class="stat-sub" id="kpi-vat-rub">НДС 0 ₽</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">IN план (полная)</div>
-            <div class="stat-val" id="kpi-in-plan">0 ₽</div>
-            <div class="stat-sub" id="kpi-in-fact-sub">Факт не внесён</div>
-          </div>
-          <div class="stat-card stat-card-wide">
-            <div class="stat-row-top">
-              <div>
-                <div class="stat-label">Маржа и маржинальность</div>
-                <div class="stat-val-pair">
-                  <span class="stat-val" id="kpi-margin-rub">0 ₽</span>
-                  <span class="margin-badge" id="kpi-margin-pct">0,0%</span>
+        <!-- Unified Economics Panel -->
+        <section class="econ-panel" id="econ-strip">
+          <div class="econ-metrics">
+            <div class="stat-cell">
+              <div class="stat-label">OUT до НДС</div>
+              <div class="stat-val" id="kpi-out-net">0 ₽</div>
+              <div class="stat-sub" id="kpi-cap-diff">Без потолка</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-label">OUT с НДС (<span id="kpi-vat-lbl">22%</span>)</div>
+              <div class="stat-val" id="kpi-out-gross">0 ₽</div>
+              <div class="stat-sub" id="kpi-vat-rub">НДС 0 ₽</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-label">IN план</div>
+              <div class="stat-val" id="kpi-in-plan">0 ₽</div>
+              <div class="stat-sub" id="kpi-in-fact-sub">Факт не внесён</div>
+            </div>
+            <div class="stat-cell stat-cell-margin">
+              <div class="stat-row-top">
+                <div>
+                  <div class="stat-label">Маржа</div>
+                  <div class="stat-val-pair">
+                    <span class="stat-val" id="kpi-margin-rub">0 ₽</span>
+                    <span class="margin-badge" id="kpi-margin-pct">0,0%</span>
+                  </div>
                 </div>
+                <div class="margin-advice" id="kpi-margin-advice">Цель: от 20%</div>
               </div>
-              <div class="margin-advice" id="kpi-margin-advice">Цель: от 20%</div>
-            </div>
-            <div class="margin-meter" aria-hidden="true">
-              <div class="margin-meter-fill" id="kpi-margin-bar"></div>
-              <div class="margin-meter-target" id="kpi-margin-target-line" title="Целевая маржа"></div>
+              <div class="margin-meter" aria-hidden="true">
+                <div class="margin-meter-fill" id="kpi-margin-bar"></div>
+                <div class="margin-meter-target" id="kpi-margin-target-line" title="Целевая маржа"></div>
+              </div>
             </div>
           </div>
-        </section>
-
-        <!-- Section Distribution Chart (The Moment #2) -->
-        <section class="dist-card" id="dist-card">
-          <div class="dist-head">
-            <span class="dist-title">Структура бюджета OUT по разделам</span>
-            <span class="dist-meta" id="dist-meta">0 разделов · 0 позиций</span>
+          <div class="econ-dist" id="dist-card">
+            <div class="dist-bar" id="dist-bar"></div>
+            <div class="dist-foot">
+              <div class="dist-legend" id="dist-legend"></div>
+              <span class="dist-meta" id="dist-meta">0 разделов</span>
+            </div>
           </div>
-          <div class="dist-bar" id="dist-bar"></div>
-          <div class="dist-legend" id="dist-legend"></div>
         </section>
 
         <!-- Estimate Table Toolbar -->
         <div class="table-toolbar">
-          <div class="layer-switches" role="group" aria-label="Слои таблицы">
-            <button type="button" class="layer-btn active" data-layer="out"><i class="dot dot-out"></i>OUT</button>
-            <button type="button" class="layer-btn active" data-layer="inPlan"><i class="dot dot-in"></i>IN план</button>
-            <button type="button" class="layer-btn" data-layer="inFact"><i class="dot dot-fact"></i>IN факт</button>
-            <button type="button" class="layer-btn" data-layer="payment"><i class="dot dot-pay"></i>Оплаты</button>
+          <div class="layer-switches" role="tablist" aria-label="Режим таблицы">
+            <button type="button" class="layer-btn active" data-mode="out" role="tab">OUT · Клиент</button>
+            <button type="button" class="layer-btn" data-mode="inPlan" role="tab">IN план</button>
+            <button type="button" class="layer-btn" data-mode="both" role="tab">OUT + IN</button>
+            <button type="button" class="layer-btn" data-mode="inFact" role="tab">IN факт</button>
+            <button type="button" class="layer-btn" data-mode="payment" role="tab">Оплаты</button>
           </div>
           <div class="toolbar-actions">
-            <label class="toggle-inline">
-              <input type="checkbox" id="chk-hide-empty">
-              <span>Скрыть пустые</span>
-            </label>
-            <label class="toggle-inline">
-              <input type="checkbox" id="chk-formulas">
-              <span>Формулы</span>
-            </label>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-from-ratecard">Из рейт-карты</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-bulk-tax">Налог на все</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-sync-layers">IN ↔ OUT</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-add-section">+ Раздел</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-from-ratecard">+ Из рейт-карты</button>
+            <div class="menu-anchor">
+              <button type="button" class="btn btn-xs btn-ghost" id="btn-tools-menu" aria-expanded="false">Инструменты ▾</button>
+              <div class="popover-menu popover-wide" id="tools-menu-pop" hidden>
+                <label class="pop-check">
+                  <input type="checkbox" id="chk-show-empty">
+                  <span>Показать пустые разделы</span>
+                </label>
+                <label class="pop-check">
+                  <input type="checkbox" id="chk-overtime">
+                  <span>Колонки переработок (Ов.ч / Ов.ст)</span>
+                </label>
+                <label class="pop-check">
+                  <input type="checkbox" id="chk-formulas">
+                  <span>Подсказки формул</span>
+                </label>
+                <div class="pop-sep"></div>
+                <button type="button" class="pop-item" id="btn-bulk-tax">Налог на все строки…</button>
+                <button type="button" class="pop-item" id="btn-sync-layers">Синхронизация IN ↔ OUT…</button>
+                <button type="button" class="pop-item" id="btn-add-section">+ Добавить свой раздел…</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -259,6 +290,7 @@
             <thead id="smeta-thead"></thead>
             <tbody id="smeta-tbody"></tbody>
           </table>
+          <div class="table-foot-bar" id="table-foot-bar" hidden></div>
         </div>
 
         <!-- Bottom Financial Summary (1-to-1 SUP logic) -->
