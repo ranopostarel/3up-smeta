@@ -88,95 +88,28 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 
 .auth-shell {
   width: 100%;
-  max-width: 980px;
+  max-width: 400px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 18px;
-  display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+  border-radius: 16px;
   overflow: hidden;
   box-shadow: 0 20px 60px rgba(13, 13, 15, 0.06);
-}
-
-.auth-brand {
-  padding: 40px;
-  background: #0d0d0f;
-  color: #f5f5f7;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 32px;
-}
-
-.auth-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
 }
 
 .logo-mark svg { height: 28px; width: auto; display: block; }
 .logo-mark.logo-sm svg { height: 22px; }
 
-.mono-tag {
-  font-size: 12px;
-  color: #8f93a0;
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-}
-
-.auth-hero h1 {
-  margin: 0 0 12px;
-  font-size: 36px;
-  line-height: 1.04;
-  letter-spacing: -0.035em;
-  font-weight: 500;
-}
-
-.auth-hero p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
-  color: #a6aab8;
-  max-width: 38ch;
-}
-
-.auth-ledger {
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  padding-top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ledger-row {
-  display: grid;
-  grid-template-columns: 70px 1fr auto;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-  color: #c7cad4;
-}
-
-.ledger-code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.09);
-  padding: 3px 8px;
-  border-radius: 4px;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.ledger-row .mono-val { font-size: 12px; color: #7fa6ff; }
-
 .auth-panel {
-  padding: 40px;
+  padding: 32px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+}
+
+.auth-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
 }
 
 .auth-tabs {
@@ -185,7 +118,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
   background: var(--surface-2);
   padding: 4px;
   border-radius: var(--radius-md);
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .auth-tab {
@@ -1347,7 +1280,6 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .mobile-only { display: none; }
 
 @media (max-width: 1040px) {
-  .auth-shell { grid-template-columns: 1fr; }
   .econ-strip { grid-template-columns: repeat(2, 1fr); }
   .summary-grid { grid-template-columns: 1fr; }
 }
